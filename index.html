@@ -294,7 +294,11 @@ let db = null, unsubO = null, unsubV = null, order = null, vals = {}, oid = '', 
 let mode = 'num', numBuf = '', curR = null, fld = 'b', bufB = '', bufW = '', stF = 'all', itemF = '', kbF = '*', boxF = '*', fresh = false, lastTop;   // boxF：'*'＝すべての箱、''＝箱番なし、ほか＝その箱
 const rowsOf = () => order && Array.isArray(order.rows) ? order.rows : [];
 const valOf = r => { const v = vals[String(r.r)]; return { b: v && v.b != null ? String(v.b) : (r.b0 != null ? String(r.b0) : ''), w: v && v.w != null ? String(v.w) : (r.w0 != null ? String(r.w0) : '') }; };
-const isSt = b => b !== '' && !/^\d+(\.\d+)?$/.test(String(b).trim());   // 箱番が文字（次回納品・キャンセル・欠品など）＝入れなくてよい行
+const isSt = b => b !== '' && !/^\d+(\.\d+)?$/.test(String(b).trim()) && !isMulti(b);   // 箱番が文字（次回納品・キャンセル・欠品など）＝入れなくてよい行
+/* 2箱以上に分かれる品目は、箱番を「1・2・3」と入れる（出荷明細と同じ形。小数点のキーが、箱番の欄では「・」になる） */
+const isStT = b => isSt(b) && !/^[\d・]+$/.test(String(b));   // 打っている途中の「1・」は文字の箱番ではない
+function isMulti(b){ return /^\d+(\s*[・.,、，]\s*\d+)+$/.test(String(b == null ? '' : b).trim()) && !/^\d+\.\d+$/.test(String(b).trim()); }
+const boxParts = b => { const t = String(b == null ? '' : b).trim(); return /^\d+$/.test(t) ? [Number(t)] : isMulti(t) ? t.split(/\s*[・.,、，]\s*/).map(Number) : []; };   // 箱番に入っている箱の番号（1・2・3 → [1,2,3]）
 const isDone = r => { const v = valOf(r); return isSt(v.b) || (v.b !== '' && v.w !== ''); };   // 文字の箱番の行は「未入力」にしない
 const fmtQ = r => (r.qty == null ? '' : r.qty) + ' ' + (r.unit || '');
 // 札を開いた時の値から箱番・重量が変わっていたら（自動の箱番・発注数も）、0 の下に赤で「まだ保存されていません」、保存ボタンも赤く。
@@ -334,15 +338,17 @@ function key(k){
   if (k === 'OK' && allLk) { goBack(); return; }   // 「戻る」
   if (allLk && /^\d$/.test(k)) { goBack(); key(k); return; }   // 数字を打ったら、そのまま次の札の番号を打ち始める（「戻る」を押さなくてよい）
   if (isLk(curR, fld) && k !== 'OK') { lkMsg(fld); return; }
-  if (fld === 'b' && k !== 'OK') { if ((autoB || isSt(bufB)) && /^[\d.]$/.test(k)) bufB = ''; autoB = false; }   // 自動の箱番・出荷なしの文字は、数字を打つと置き換わる   // 自動の箱番は、数字を打つと置き換わる
+  if (fld === 'b' && k !== 'OK') { if ((autoB && k !== '.' || isStT(bufB)) && /^[\d.]$/.test(k)) bufB = ''; autoB = false; }   // 自動の箱番のあとに「・」を押すと、その箱番に続けて次の箱を足せる（3 → 3・4）   // 自動の箱番・出荷なしの文字は、数字を打つと置き換わる   // 自動の箱番は、数字を打つと置き換わる
   let b = fld === 'b' ? bufB : bufW;
-  if (/^\d$/.test(k)) { if (!(fld === 'b' && /^\d{3,}$/.test(b))) b += k; }   // 箱番は3桁まで（重量は決めない）
+  if (/^\d$/.test(k)) { if (!(fld === 'b' && /\d{3,}$/.test(b))) b += k; }   // 箱番は3桁まで（重量は決めない）
+  else if (k === '.' && fld === 'b') { if (/\d$/.test(b)) b += '・'; }   // 箱番の欄では「・」（2箱以上に分かれる：1・2・3）
   else if (k === '.') { const last = b.split('+').pop(); if (!last.includes('.')) b += (last === '' ? '0.' : '.'); }
   else if (k === '⌫') b = b.slice(0, -1);
   else if (k === 'C') b = '';
   else if (k === 'OK') {
+    if (fld === 'b') b = b.replace(/・+$/, '');
     if (fld === 'b' && isSt(b)) { save(); return; }   // 出荷なし（文字）はそのまま保存
-    if (fld === 'b') { bufB = b; if (!isLk(curR, 'b') && !boxOk(curR, b)) return; say(''); fld = 'w'; if (bufW.trim() !== '') { save(); return; } paint(); return; }   // 重量が入っていれば保存（箱番が空でも＝重量だけで登録）
+    if (fld === 'b') { b = b.replace(/・+$/, ''); bufB = b; if (!isLk(curR, 'b') && !boxOk(curR, b)) return; say(''); fld = 'w'; if (bufW.trim() !== '') { save(); return; } paint(); return; }   // 重量が入っていれば保存（箱番が空でも＝重量だけで登録）
     bufW = calc(b); save(); return;
   }
   if (fld === 'b') bufB = b; else bufW = b;
@@ -451,11 +457,14 @@ let bOkFor = null;
 function boxOk(r, b){
   b = String(b || '').trim(); if (b === '' || isSt(b)) return true;
   const bad = m => { say(m); bufB = ''; fld = 'b'; paint(); return false; };
-  if (!/^\d+$/.test(b) || Number(b) < 1) return bad('箱番は 1 以上の整数で入れてください。');
+  const ps = boxParts(b);
+  if (!ps.length || ps.some(n => !Number.isInteger(n) || n < 1)) return bad('箱番は 1 以上の整数で入れてください（2箱以上は 1・2・3）。');
+  if (new Set(ps).size !== ps.length) return bad('同じ箱番が2回入っています。');
   const used = new Set(); let mx = 0;
-  rowsOf().forEach(x => { if (x === r) return; const v = valOf(x).b; if (/^\d+$/.test(v)) { used.add(Number(v)); mx = Math.max(mx, Number(v)); } });
-  const n = Number(b);
-  if (!used.has(n) && n > mx + 1 && !(bOkFor && bOkFor.r === r && bOkFor.b === b)) {
+  rowsOf().forEach(x => { if (x === r) return; boxParts(valOf(x).b).forEach(n => { used.add(n); mx = Math.max(mx, n); }); });
+  let nx = mx + 1, skip = 0;   // 新しい箱が、いまの続きの番号になっているか（1・2・3 のときは小さい順に1つずつ見る）
+  [...ps].sort((a, c) => a - c).forEach(n => { if (used.has(n)) return; if (n > nx && !skip) skip = n; nx = Math.max(nx, n + 1); });
+  if (skip && !(bOkFor && bOkFor.r === r && bOkFor.b === b)) {
     $('bTxt').textContent = '箱番 ' + b + ' は連番ではありません（次は ' + (mx + 1) + '）。';
     $('bAsk').hidden = false; return false;
   }
@@ -483,6 +492,7 @@ $('bYes').onclick = () => {   // 箱番の欄でOKしたとき（まだ重量の
 };
 async function save(){
   const r = curR; if (!r) return;
+  bufB = bufB.replace(/\s*・+\s*$/, '');   // 最後の「・」は取る（1・2・ → 1・2）
   const old = valOf(r), nb = isLk(r, 'b') ? old.b : bufB.trim(), nw = isSt(nb) ? '' : isLk(r, 'w') ? old.w : calc(bufW).trim();   // 出荷なしは重量を空に（重量がロックされていても）
   const force = wForce; wForce = false;
   if (nb !== old.b && !isLk(r, 'b') && !boxOk(r, nb)) return;
@@ -497,13 +507,12 @@ async function save(){
   if (re) say($('msg').textContent + re, true);
   mode = 'num'; curR = null; numBuf = ''; paint(); drawList(); toCall();   // 保存したら、枠を定位置（画面の上）に
 }
-function boxCount(b){ const n = Number(b); let c = 0; rowsOf().forEach(r => { const v = valOf(r).b; if (v && !isSt(v) && (String(v) === String(b) || (!isNaN(n) && Number(v) === n))) c++; }); return c; }   // その箱番の行の数（＝品数）
+function boxCount(b){ const n = Number(b); let c = 0; rowsOf().forEach(r => { const v = valOf(r).b; if (v && !isSt(v) && (String(v) === String(b) || (!isNaN(n) && boxParts(v).includes(n)))) c++; }); return c; }   // 1・2・3 の行は、1・2・3 のどの箱にも数える   // その箱番の行の数（＝品数）
 function lastBox(){   // 入っている箱番のうち、いちばん大きい番号（いま作っている箱）
-  let mx = '';
+  let mx = 0;
   rowsOf().forEach(r => { const b = valOf(r).b; if (!b || isSt(b)) return;   // 文字の箱番（欠品など）は箱ではない
-    const n = Number(b), m = Number(mx);
-    if (!mx || (!isNaN(n) && (isNaN(m) || n > m))) mx = b; });
-  return mx;
+    boxParts(b).forEach(n => { if (n > mx) mx = n; }); });   // 1・2・3 と入れた行は、いちばん大きい 3 を見る（自動箱番もこの番号）
+  return mx ? String(mx) : '';
 }
 function paint(){
   setTimeout(dirtyShow, 0);
@@ -520,12 +529,13 @@ function paint(){
     ta.style.minHeight = ''; const other = $('call').offsetHeight - ta.offsetHeight, avail = window.innerHeight - TOPGAP - 8 - other;
     ta.style.minHeight = Math.max(avail, 0) + 'px'; }   // 札の中身がもっと長いときだけ、その札の間は伸びる
   $('numVal').textContent = numBuf;
+  { const dk = $('keys').querySelector('[data-k="."]'); if (dk) dk.textContent = card && fld === 'b' ? '・' : '.'; }   // 箱番の欄では、小数点のキーが「・」（2箱以上：1・2・3）
   const both = card && isLk(curR, 'b') && (isLk(curR, 'w') || isSt(valOf(curR).b));   // 出荷なしの行もロック中は「戻る」   // 箱番・重量とも入っていてロック中：「戻る」
-  $('goKey').textContent = card ? (both ? '戻る' : fld === 'b' && bufW.trim() === '' && !isSt(bufB) ? '次へ' : '保存') : '呼出';   // 押すと保存されるときは「保存」（箱番の欄でも、重量が入っていれば保存になる）
+  $('goKey').textContent = card ? (both ? '戻る' : fld === 'b' && bufW.trim() === '' && !isStT(bufB) ? '次へ' : '保存') : '呼出';   // 押すと保存されるときは「保存」（箱番の欄でも、重量が入っていれば保存になる）
   if (card) {
     const r = curR; $('cNo').textContent = r.no; $('cShop').textContent = (r.ini ? r.ini + '　' : '') + (r.shop || '');
     $('cItem').textContent = r.item || ''; $('cSpec').textContent = r.spec || ''; $('cQty').innerHTML = '<b class="qn num">' + esc(r.qty == null ? '' : r.qty) + '</b><span class="qu">' + esc(r.unit || '') + '</span>';   // 発注数は大きく、単位はその下
-    $('vB').textContent = bufB; $('vW').textContent = bufW; $('vB').classList.toggle('auto', autoB && bufB !== ''); $('vB').classList.toggle('st', isSt(bufB));
+    $('vB').textContent = bufB; $('vW').textContent = bufW; $('vB').classList.toggle('auto', autoB && bufB !== ''); $('vB').classList.toggle('st', isStT(bufB));
     $('fB').classList.toggle('on', fld === 'b' && !isLk(r, 'b')); $('fW').classList.toggle('on', fld === 'w' && !isLk(r, 'w'));
     $('fB').classList.toggle('lk', isLk(r, 'b')); $('fW').classList.toggle('lk', isLk(r, 'w'));
     $('qtyBtn').hidden = !qtyNum(r);
@@ -587,7 +597,8 @@ function drawList(){
   const qtxt = o => Object.entries(o.q).map(([u, n]) => (Math.round(n * 100) / 100) + ' ' + u).join('・');
   $('sum').innerHTML = names.map(k => '<div data-item="' + esc(k) + '"><span>' + esc(k) + '</span><span class="c">' + qtxt(items[k]) + '</span><span class="c num">' + items[k].done + '/' + items[k].n + '</span></div>').join('') || '<div class="empty">発注書がまだありません。</div>';
   // 箱：使っている箱番（数の順）と、箱ごとの店（箱に書く名前）
-  const boxes = {}; rows.forEach(r => { const v = valOf(r), b = v.b; const o = boxes[b] = boxes[b] || { n: 0, shops: [], w: 0, nw: 0 }; o.n++; const wn = Number(v.w); if (v.w !== '' && isFinite(wn)) o.w += wn; else o.nw++; const sh = ((r.ini || '') + ' ' + (r.shop || '')).trim(); if (sh && !o.shops.includes(sh)) o.shops.push(sh); });
+  const boxes = {}; rows.forEach(r => { const v = valOf(r), ps = isMulti(v.b) ? boxParts(v.b).map(String) : [v.b];   // 1・2・3 の行は、箱 1・2・3 のそれぞれに出す（重量は最初の箱にだけ足す）
+    ps.forEach((b, i) => { const o = boxes[b] = boxes[b] || { n: 0, shops: [], w: 0, nw: 0 }; o.n++; if (i === 0) { const wn = Number(v.w); if (v.w !== '' && isFinite(wn)) o.w += wn; else o.nw++; } const sh = ((r.ini || '') + ' ' + (r.shop || '')).trim(); if (sh && !o.shops.includes(sh)) o.shops.push(sh); }); });
   const bkeys = Object.keys(boxes).filter(b => b !== '' && !isSt(b)).sort((a, b) => (Number(a) || 0) - (Number(b) || 0) || a.localeCompare(b, 'ja'));
   if (boxF !== '*' && !bkeys.includes(boxF)) boxF = '*';
   $('fBox').innerHTML = '<button type="button" data-v="*"' + (boxF === '*' ? ' class="on"' : '') + '>箱：すべて</button>' + bkeys.map(b => '<button type="button" data-v="' + esc(b) + '"' + (boxF === b ? ' class="on"' : '') + '>' + esc(b) + '</button>').join('') ;   // 「箱なし」は出さない
@@ -597,7 +608,7 @@ function drawList(){
   if (bi) $('boxInfo').innerHTML = '<span class="bn num">' + (boxF === '' ? '箱なし' : '箱 ' + esc(boxF)) + '</span><div class="cs">' + esc(bi.shops.join('・')) + '</div><div class="ct">' + bi.n + ' 行・店 ' + bi.shops.length + '</div><div class="bw num">重量 合計 ' + wsum(bi) + '</div>';
   $('bsum').innerHTML = bkeys.map(b => '<div data-box="' + esc(b) + '"><span class="bn num">' + esc(b) + '</span><span class="cs">' + esc(boxes[b].shops.join('・')) + '</span><span class="c num">' + boxes[b].n + '行</span><span class="c num bw2">' + (Math.round(boxes[b].w * 1000) / 1000) + (boxes[b].nw ? '<small>＋' + boxes[b].nw + '未</small>' : '') + '</span></div>').join('') +
     (boxes[''] ? '<div><span class="bn" style="font-size:14px;width:auto;white-space:nowrap">箱なし</span><span class="cs"></span><span class="c num">' + boxes[''].n + '行</span></div>' : '') || '<div class="empty">まだ箱番が入っていません。</div>';
-  const list = rows.filter(r => (stF === 'all' || (stF === 'blank' ? !isDone(r) : isDone(r))) && (!itemF || (r.item || '（品名なし）') === itemF) && (kbF === '*' || String(r.kb == null ? '' : r.kb) === kbF) && (boxF === '*' || valOf(r).b === boxF));
+  const list = rows.filter(r => (stF === 'all' || (stF === 'blank' ? !isDone(r) : isDone(r))) && (!itemF || (r.item || '（品名なし）') === itemF) && (kbF === '*' || String(r.kb == null ? '' : r.kb) === kbF) && (boxF === '*' || valOf(r).b === boxF || (isMulti(valOf(r).b) && boxParts(valOf(r).b).includes(Number(boxF)))));
   $('tb').innerHTML = list.map(r => { const v = valOf(r);
     return '<tr data-no="' + esc(r.no) + '" class="' + (isDone(r) ? '' : 'blank') + (curR === r ? ' cur' : '') + '"><td class="n num">' + esc(r.no) + '</td><td>' + esc(r.item) + '<span class="s">' + esc(r.spec) + '</span><span class="s">' + esc((r.ini || '') + ' ' + (r.shop || '')) + '</span></td>' +
       '<td class="q">' + esc(fmtQ(r)) + '</td><td class="bx num' + (isSt(v.b) ? ' st' : '') + '">' + (esc(v.b) || '－') + '</td><td class="w num">' + (esc(v.w) || '－') + '</td></tr>'; }).join('');
