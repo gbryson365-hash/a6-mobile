@@ -640,6 +640,9 @@ function drawList(){
   // 未入力の絞り込み：全部済みなら青で「全て入力済です」。重量の空欄だけが残っていて箱番は全部決まっていれば、緑で知らせる（出荷なしも箱番が決まった扱い）
   { const dm = $('doneMsg'), blank = rows.filter(r => !isDone(r)), noBox = rows.filter(r => valOf(r).b === '');
     if (stF === 'blank' && rows.length && !blank.length) { dm.className = 'donemsg all'; dm.textContent = '全て入力済です'; dm.hidden = false; $('emp').hidden = true; }
+    else if (stF === 'blank' && rows.length && !list.length && (kbF !== '*' || itemF || boxF !== '*')) {   // 区分・品名・箱で絞った中に未入力がない＝その分は全部確認・梱包済み（青で知らせる）
+      const lb = [kbF !== '*' ? (kbF === '' ? '区分なし' : '区分 ' + kbF) : '', itemF ? itemF : '', boxF !== '*' ? (boxF === '' ? '箱なし' : '箱 ' + boxF) : ''].filter(Boolean).join('・');
+      dm.className = 'donemsg all'; dm.textContent = '✓ ' + lb + ' は全て入力済です'; dm.hidden = false; $('emp').hidden = true; }
     else if (stF === 'blank' && rows.length && !noBox.length) { dm.className = 'donemsg box'; dm.textContent = '箱番は全て入力済です（重量の空欄 ' + blank.length + ' 行）'; dm.hidden = false; }
     else dm.hidden = true; }
 }
